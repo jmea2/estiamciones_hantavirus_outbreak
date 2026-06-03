@@ -1,0 +1,298 @@
+---
+title: "Alguna estimaciones para discusion sobre el Brote Hantavirus crucero MV"
+author: 
+ - "Jorge Mario Estrada A. MSc. PhD"
+ - "Juan Sebastian Hurtado MSc. PhD(c)"
+format: 
+  html: 
+     embed-resources: true
+echo: false
+message: false
+warning: false
+bibliography: biblio_hanta.bibtex
+---
+
+A continuación, se presentan diversas estimaciones basadas en escenarios propuestos, con el fin de fomentar la discusión sobre la dinámica del brote que actualmente concita el interés de expertos, medios de comunicación y la comunidad científica en general.
+
+La primera de estas estimaciones aborda la necesidad de determinar el tamaño probable del brote al 8 de mayo, utilizando la información disponible.
+
+# Tamaño probable del brote a 08 de mayo de 2026
+
+A continuación, se presentan diversas estimaciones basadas en escenarios propuestos para abrir la discusión sobre la dinámica del brote que, actualmente, concita el interés de expertos, medios de comunicación y la comunidad científica.
+
+La primera de estas estimaciones surge de la necesidad de determinar el tamaño probable del brote al 8 de mayo con la información disponible. Esto permite contrastar la transmisión persona a persona (P-P), documentada previamente, como una hipótesis central de estudio. Bajo este contexto, se asume que los casos índices identificados inicialmente provienen de una fuente externa al crucero, mientras que el resto de la población actúa como un grupo expuesto a dichos casos.
+
+Para explorar esta hipótesis de transmisión P-P al interior de la embarcación, se definieron varios escenarios de Tasa de Ataque Secundaria (SAR). Se tomó como referencia principal el estudio prospectivo de Ferrés et al. (2007) @ferres2007 realizado en Chile, el cual analizó 76 casos índice y 476 contactos domésticos de personas con síndrome cardiopulmonar por hantavirus (SCPH). Dicho estudio reportó una SAR global en el hogar del 3.4%, una SAR del 17.6% entre parejas sexuales y apenas un 1.2% en contactos domésticos no íntimos.
+
+Con base en la evidencia disponible:
+
+- SAR 1.2% - @ferres2007
+- SAR 3.4% - contacto doméstico no íntimo @ferres2007
+- SAR 17.6% - contacto íntimo/pareja sexual @ferres2007
+- SAR 5% - evento social @martinez2020
+
+Asumiendo una distirbución binomial con parametros N expuestos y p = SAR, el numero de casos esperados se puede encontrar mediante un perfil de máxima verosimilitud *(ver descripción metodológica al final)*.
+
+```{r}
+# ============================================================
+# PERFIL DE VEROSIMILITUD PARA CASOS SECUNDARIOS
+# SAR fija (literatura) | N susceptibles = 145
+# k varía: 6 (observados) hasta 145 (N susceptibles)
+# Tamaño total brote = k_sec + 2 casos índice
+# Virus Andes — MV Hondius, mayo 2026
+# ============================================================
+
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+
+# ------------------------------------------------------------
+# PARÁMETROS FIJOS
+# ------------------------------------------------------------
+N_suscept    <- 145   # N total - 2 casos índice
+k_obs_sec    <- 6     # Casos secundarios observados (mínimo del rango)
+k_indice     <- 2     # Casos índice (fuente zoonótica)
+
+# k varía desde los observados hasta el máximo posible
+k_range <- k_obs_sec:N_suscept
+
+# SAR escenarios
+escenarios <- data.frame(
+  SAR = c(0.012, 0.034, 0.05, 0.176),
+  etiqueta = c(
+    "SAR 1.2%\n(contacto no íntimo)\nFerrés et al., 2007",
+    "SAR 3.4%\n(hogar general)\nFerrés et al., 2007",
+    "SAR 5%\n(evento social)\nMartínez et al., 2020",
+    "SAR 17.6%\n(pareja íntima)\nFerrés et al., 2007"
+  )
+)
+
+# ------------------------------------------------------------
+# PERFIL DE VEROSIMILITUD BINOMIAL
+# L(k | N, SAR) = dbinom(k, N_suscept, SAR)
+# Relativa: L_rel = L(k) / L(k_moda)
+# ------------------------------------------------------------
+perfiles <- lapply(seq_len(nrow(escenarios)), function(i) {
+  
+  sar <- escenarios$SAR[i]
+  
+  # Log-verosimilitud para cada k posible
+  log_lik <- dbinom(k_range, size = N_suscept, prob = sar, log = TRUE)
+  
+  # Verosimilitud relativa (máximo = 1)
+  log_lik_rel <- log_lik - max(log_lik)
+  lik_rel     <- exp(log_lik_rel)
+  
+  # Moda teórica de la binomial
+  moda_teo <- floor((N_suscept + 1) * sar)
+  # Si moda teórica < k_obs_sec, el perfil tendrá su pico en k_obs_sec
+  moda_perfil <- k_range[which.max(lik_rel)]
+  
+  # Región de plausibilidad 95%: L_rel >= exp(-1.92) = 0.147
+  umbral_95 <- exp(-1.92)
+  k_inf <- min(k_range[lik_rel >= umbral_95])
+  k_sup <- max(k_range[lik_rel >= umbral_95])
+  
+  data.frame(
+    k_sec       = k_range,
+    T_total     = k_range + k_indice,
+    log_lik     = log_lik,
+    log_lik_rel = log_lik_rel,
+    lik_rel     = lik_rel,
+    SAR         = sar,
+    etiqueta    = escenarios$etiqueta[i],
+    moda_teo    = moda_teo,
+    moda_perfil = moda_perfil,
+    T_moda      = moda_perfil + k_indice,
+    k_inf       = k_inf,
+    k_sup       = k_sup,
+    T_inf       = k_inf + k_indice,
+    T_sup       = k_sup + k_indice
+  )
+}) %>%  bind_rows()
+
+# ------------------------------------------------------------
+# TABLA RESUMEN
+# ------------------------------------------------------------
+resumen <- perfiles %>% 
+  group_by(etiqueta, SAR) %>% 
+  slice(1) %>% 
+  select(SAR, etiqueta, T_moda, T_inf, T_sup) %>% 
+  ungroup()
+
+cat("\n=== PERFIL DE VEROSIMILITUD — TAMAÑO DEL BROTE ===\n")
+cat("N susceptibles:", N_suscept,
+    "| k secundarios observados:", k_obs_sec,
+    "| Casos índice:", k_indice, "\n")
+cat("Umbral plausibilidad 95%: L_rel >= exp(-1.92) = 0.147\n\n")
+
+resumen %>% 
+  mutate(
+    SAR_pct   = paste0(SAR * 100, "%"),
+    Intervalo = paste0("[", T_inf, " – ", T_sup, "]")
+  ) %>% 
+  select(SAR_pct, T_moda, Intervalo) |>
+  setNames(c("SAR", "Moda (tamaño total)", "Intervalo plausibilidad 95%")) %>% 
+  print()
+
+# ------------------------------------------------------------
+# GRÁFICO 1: Perfil de verosimilitud por escenario
+# Eje x: tamaño total del brote (k_sec + 2 índice)
+# Eje y: verosimilitud relativa
+# ------------------------------------------------------------
+
+# Recortar eje x: hasta donde L_rel cae a 0.001 en el escenario mayor
+x_max <- perfiles %>% 
+  filter(SAR == max(SAR), lik_rel >= 0.001) %>% 
+  summarise(x = max(T_total)) %>% 
+  pull(x)
+
+umbral_95 <- exp(-1.92)
+
+p1 <- perfiles %>% 
+  filter(T_total <= x_max) %>% 
+  ggplot(aes(x = T_total, y = lik_rel)) +
+
+  # Región de plausibilidad 95% sombreada
+  geom_ribbon(
+    data = perfiles |>
+      filter(T_total <= x_max, lik_rel >= umbral_95),
+    aes(ymin = 0, ymax = lik_rel),
+    fill = "#2C7BB6", alpha = 0.3
+  ) +
+
+  # Perfil de verosimilitud
+  geom_line(color = "#2C7BB6", linewidth = 1) +
+
+  # Umbral 95%
+  geom_hline(yintercept = umbral_95,
+             linetype = "dashed", color = "firebrick",
+             linewidth = 0.7) +
+
+  # Moda del perfil
+  geom_vline(data = resumen,
+             aes(xintercept = T_moda),
+             linetype = "solid", color = "gray30",
+             linewidth = 0.6) +
+
+  # Casos observados (k_obs_sec + k_indice = 8)
+  geom_vline(xintercept = k_obs_sec + k_indice,
+             linetype = "dotted", color = "darkorange",
+             linewidth = 0.8) +
+
+  # Etiquetas de referencia
+  geom_text(data = resumen,
+            aes(x = T_moda, y = 0.85,
+                label = paste0("Moda = ", T_moda)),
+            hjust = -0.1, size = 2.8, color = "gray30") +
+
+  annotate("text",
+           x = k_obs_sec + k_indice + 0.2,
+           y = 0.70,
+           label = paste0("Obs. = ", k_obs_sec + k_indice),
+           hjust = 0, size = 2.7, color = "darkorange") +
+
+  annotate("text",
+           x = x_max, y = umbral_95 + 0.04,
+           label = "Plausibilidad 95%",
+           hjust = 1, size = 2.7, color = "firebrick") +
+
+  facet_wrap(~ etiqueta, scales = "free_x", ncol = 2) +
+
+  scale_y_continuous(
+    limits = c(0, 1.05),
+    breaks = c(0, 0.147, 0.5, 1),
+    labels = c("0", "0.147", "0.5", "1")
+  ) +
+
+  labs(
+    title    = "Perfil de verosimilitud — Tamaño esperado del brote",
+    subtitle = paste0(
+      "Binomial(k | N = ", N_suscept, ", SAR fija) | ",
+      "k varía: ", k_obs_sec, " – ", N_suscept, " | ",
+      "Tamaño total = k secundarios + ", k_indice, " índice"
+    ),
+    x       = "Tamaño total del brote (casos)",
+    y       = "Verosimilitud relativa  L(k) / L(moda)",
+    caption = paste0(
+      "Zona sombreada: región de plausibilidad 95% (L_rel ≥ 0.147 = exp[−1.92])\n",
+      "Línea gris: moda del perfil | Línea naranja: casos observados (n = 8)\n",
+      "Ferrés et al. J Infect Dis 2007; Martínez et al. NEJM 2020"
+    )
+  ) +
+
+  theme_bw(base_size = 11) +
+  theme(
+    plot.title       = element_text(face = "bold", size = 12),
+    plot.subtitle    = element_text(size = 9, color = "gray40"),
+    plot.caption     = element_text(size = 7.5, color = "gray50"),
+    strip.text       = element_text(face = "bold", size = 8.5),
+    panel.grid.minor = element_blank()
+  )
+
+p1
+```
+
+
+
+```{r}
+# ------------------------------------------------------------
+# GRÁFICO 2: Comparación de intervalos entre escenarios
+# ------------------------------------------------------------
+p2 <- resumen |>
+  mutate(etiqueta_corta = factor(c("SAR 1.2%", "SAR 17.6%",
+                             "SAR 5%", "SAR 3.4%"), levels = c("SAR 1.2%", "SAR 3.4%","SAR 5%",
+                             "SAR 17.6%"))) |>
+  ggplot(aes(x = etiqueta_corta, y = T_moda)) +
+
+  geom_errorbar(aes(ymin = T_inf, ymax = T_sup),
+                width = 0.2, color = "#2C7BB6", linewidth = 1) +
+  geom_point(size = 4, color = "#2C7BB6") +
+
+  geom_hline(yintercept = k_obs_sec + k_indice,
+             linetype = "dashed", color = "firebrick",
+             linewidth = 0.7) +
+
+  annotate("text",
+           x = 0.55,
+           y = k_obs_sec + k_indice + 1.5,
+           label = paste0("Casos observados = ", k_obs_sec + k_indice),
+           hjust = 0, size = 3, color = "firebrick") +
+
+  coord_flip() +
+
+  labs(
+    title    = "Moda e intervalo de plausibilidad 95% por escenario",
+    subtitle = paste0("Tamaño total del brote | N susceptibles = ",
+                      N_suscept),
+    x        = NULL,
+    y        = "Tamaño total del brote (casos)",
+    caption  = "Ferrés et al. J Infect Dis 2007; Martínez et al. NEJM 2020"
+  ) +
+
+  theme_bw(base_size = 11) +
+  theme(
+    plot.title       = element_text(face = "bold", size = 12),
+    plot.subtitle    = element_text(size = 10, color = "gray40"),
+    plot.caption     = element_text(size = 7.5, color = "gray50"),
+    panel.grid.minor = element_blank()
+  )
+
+p2
+```
+
+## Resultados
+
+- *Escenarios 1.2% y 3.4%:* las modas de 8 casos con intervalos \[8–9\] y \[8–11\] confirman que estos escenarios sitúan los datos observados en el límite inferior o exterior de su distribución. Son poco probables ya que estas cifras ya son documentadas y si se considera que el seguimiento de contactos aún no está cerrado, se da la posibilidad de producirsen mas casos.
+
+- *Escenario 5.0% — evento social cerrado (Martínez et al., 2020):* la moda de 9 casos con intervalo \[8–14\] es el escenario más directamente extrapolable al contexto del crucero. Un buque de expedición con espacios comunes compartidos durante semanas reproduce razonablemente las condiciones de la fiesta de cumpleaños de Epuyén: espacio cerrado, caso sintomático, contacto no íntimo pero sostenido. Este escenario es compatible con los datos actuales y proyecta un brote final de entre 8 y 14 casos, con moda en 9. Si el brote se mantiene en ese rango al cierre del período de incubación máximo, podria ser consistente con transmisión P-P limitada y sin superpropagación.
+
+- *Escenario 17.6% — pareja íntima (Ferrés et al., 2007):* la moda de 27 casos con intervalo \[19–36\] representa el escenario de mayor transmisión biológicamente documentado para virus Andes. Es relevante porque a bordo de un crucero de expedición con camarotes compartidos entre parejas o grupos familiares, algunos contactos podrían aproximarse a este nivel de intimidad. Si los casos adicionales que emerjan en los próximos días superan el límite superior del escenario del 5% (\>14 casos), este escenario de 17.6% pasaría a ser el más compatible con los datos.
+
+## Anexo metodologico
+
+Con el propósito de estimar el tamaño plausible del brote de virus Andes en el MV Hondius, se construyeron perfiles de verosimilitud basados en un modelo binomial, asumiendo un número fijo de susceptibles de N = 145 (total de personas a bordo menos los dos casos índice de probable origen zoonótico) y cuatro escenarios de tasa de ataque secundaria (SAR) derivados de la literatura primaria sobre transmisión interhumana de virus Andes: 1.2% (contacto doméstico no íntimo), 3.4% (hogar general) y 17.6% (pareja íntima), todos extraídos del estudio prospectivo de Ferrés et al. @ferres2007; y 5.0%, correspondiente a la SAR calculada para el primer evento de superpropagación del brote de Epuyén 2018–2019 (5 casos entre aproximadamente 100 asistentes a una reunión social en espacio cerrado), reportado por Martínez et al. @martinez2020. Para cada escenario se calculó la función de verosimilitud
+
+$$L(k \mid N = 145, \text{SAR}) = \binom{145}{k} \text{SAR}^{k} (1 - \text{SAR})^{145 - k}$$
+
+donde k representa el número de casos secundarios posibles desde el mínimo observado (k = 6) hasta el máximo teórico (k = 145). La verosimilitud relativa se obtuvo normalizando cada perfil respecto a su valor máximo, y se definió como región de plausibilidad al 95% el conjunto de valores de k para los cuales la verosimilitud relativa es mayor o igual a exp(−1.92) = 0.147, criterio equivalente al intervalo de confianza basado en perfil de verosimilitud sin supuestos de normalidad. El tamaño total del brote se expresó sumando los casos secundarios estimados a los dos casos índice. Todos los análisis se realizaron en R versión 4.4.
